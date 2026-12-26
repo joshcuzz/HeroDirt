@@ -1,0 +1,44 @@
+name: Publish Hero Dirt Southern California
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: herodirt-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble website
+        run: |
+          mkdir -p site/data
+          cp index.html site/
+          cp HeroDirt_trails.html site/
+          cp HeroDirt_explorer.html site/
+          cp HeroDirt_explorer.html site/explorer.html
+          cp data/trails_*.geojson site/data/
+          touch site/.nojekyll
+          du -sh site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+      - uses: actions/deploy-pages@v4
+        id: deployment
