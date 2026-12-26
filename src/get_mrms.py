@@ -50,55 +50,30 @@ from rasterio.crs import CRS
 from rasterio.transform import from_origin
 from rasterio.warp import reproject, Resampling
 
-
 # ============================================================
-# PATHS
+# REGIONAL PATHS
 # ============================================================
 
-ROOT = Path.home() / "HeroDirt"
-
-GRID_FILE = (
-    ROOT
-    / "static"
-    / "grid"
-    / "HeroDirt_grid_200m.npz"
+from region_config import (
+    REGION,
+    PROJECT_ROOT,
+    ROOT,
+    GRID_FILE,
 )
 
-RAW_DIR = (
-    ROOT
-    / "data"
-    / "mrms"
-    / "raw"
-)
+# Shared raw MRMS archive
+RAW_DIR = PROJECT_ROOT / "data" / "mrms" / "raw"
 
-PROC_DIR = (
-    ROOT
-    / "data"
-    / "mrms"
-    / "processed"
-)
+# Regional processed forcing
+PROC_DIR = ROOT / "data" / "mrms" / "processed"
 
-RAW_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
+RAW_DIR.mkdir(parents=True, exist_ok=True)
+PROC_DIR.mkdir(parents=True, exist_ok=True)
 
-PROC_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
+OUT_HOURLY = PROC_DIR / "HeroDirt_MRMS_hourly.npz"
+OUT_6H = PROC_DIR / "HeroDirt_MRMS_6hourly.npz"
 
-OUT_HOURLY = (
-    PROC_DIR
-    / "HeroDirt_MRMS_hourly.npz"
-)
-
-OUT_6H = (
-    PROC_DIR
-    / "HeroDirt_MRMS_6hourly.npz"
-)
-
-
+print(f"Processing region: {REGION}")
 # ============================================================
 # NOAA MRMS
 # ============================================================
@@ -414,6 +389,26 @@ for path in RAW_DIR.glob(
 local_records.sort(
     key=lambda q: q[0]
 )
+
+# Optional synchronized regional analysis cutoff.
+import os
+
+cutoff_text = os.environ.get("HERO_MRMS_CUTOFF")
+fixed_cutoff = None
+
+if cutoff_text:
+    fixed_cutoff = np.datetime64(cutoff_text, "s")
+
+    local_records = [
+        (dt, path)
+        for dt, path in local_records
+        if fixed_cutoff - np.timedelta64(240, "h")
+        <= np.datetime64(dt.replace(tzinfo=None), "s")
+        <= fixed_cutoff
+    ]
+
+    print(f"Fixed MRMS analysis cutoff: {fixed_cutoff}")
+
 
 
 print(
@@ -841,6 +836,15 @@ hourly_precip = (
 # ============================================================
 # RETAIN ROLLING 10-DAY MRMS HISTORY
 # ============================================================
+
+
+if fixed_cutoff is not None:
+    keep = hourly_times <= fixed_cutoff
+    hourly_times = hourly_times[keep]
+    hourly_precip = hourly_precip[keep]
+
+    if not len(hourly_times) or hourly_times[-1] != fixed_cutoff:
+        raise RuntimeError("Requested MRMS cutoff unavailable")
 
 history_hours = 240
 

@@ -4,8 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
+from region_config import REGION, ROOT
 
-ROOT = Path.home() / "HeroDirt"
+print(f"Checking forcing for: {REGION}")
 
 MRMS_FILE = (
     ROOT

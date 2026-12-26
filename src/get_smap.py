@@ -34,49 +34,29 @@ import h5py
 import earthaccess
 from pyproj import Transformer
 
-
 # ============================================================
-# PATHS
+# REGIONAL PATHS
 # ============================================================
 
-ROOT = Path.home() / "HeroDirt"
-
-GRID_FILE = (
-    ROOT
-    / "static"
-    / "grid"
-    / "HeroDirt_grid_200m.npz"
+from region_config import (
+    REGION,
+    PROJECT_ROOT,
+    ROOT,
+    GRID_FILE,
 )
 
-RAW_DIR = (
-    ROOT
-    / "data"
-    / "smap"
-    / "raw"
-)
+# Shared NASA SMAP granules
+RAW_DIR = PROJECT_ROOT / "data" / "smap" / "raw"
 
-PROC_DIR = (
-    ROOT
-    / "data"
-    / "smap"
-    / "processed"
-)
+# Independent regional soil moisture retrievals
+PROC_DIR = ROOT / "data" / "smap" / "processed"
 
-RAW_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
+RAW_DIR.mkdir(parents=True, exist_ok=True)
+PROC_DIR.mkdir(parents=True, exist_ok=True)
 
-PROC_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
+OUT_FILE = PROC_DIR / "HeroDirt_SMAP_latest.npz"
 
-OUT_FILE = (
-    PROC_DIR
-    / "HeroDirt_SMAP_latest.npz"
-)
-
+print(f"Processing region: {REGION}")
 
 # ============================================================
 # PRODUCT SETTINGS

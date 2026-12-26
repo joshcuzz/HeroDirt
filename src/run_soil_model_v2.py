@@ -81,65 +81,46 @@ from pyproj import Transformer
 
 from hero_score import calculate_hero_score
 from penman_drying import compute_penman_et_block
-
 # ============================================================
-# PATHS
+# REGIONAL PATHS
 # ============================================================
 
-ROOT = Path.home() / "HeroDirt"
+from region_config import (
+    REGION,
+    ROOT,
+    DEM_200M,
+)
 
 STATIC_FILE = (
-    ROOT
-    / "static/model/HeroDirt_static_200m.npz"
+    ROOT / "static/model/HeroDirt_static_200m.npz"
 )
 
 PLASTICITY_FILE = (
-    ROOT
-    / "static/soils/HeroDirt_plasticity_200m.npz"
+    ROOT / "static/soils/HeroDirt_plasticity_200m.npz"
 )
 
 SMAP_FILE = (
-    ROOT
-    / "data/smap/processed/HeroDirt_SMAP_latest.npz"
+    ROOT / "data/smap/processed/HeroDirt_SMAP_latest.npz"
 )
 
 MRMS_FILE = (
-    ROOT
-    / "data/mrms/processed/HeroDirt_MRMS_hourly.npz"
+    ROOT / "data/mrms/processed/HeroDirt_MRMS_hourly.npz"
 )
 
 NWS_FILE = (
-    ROOT
-    / "data/nws/processed/HeroDirt_NWS_6hourly.npz"
+    ROOT / "data/nws/processed/HeroDirt_NWS_6hourly.npz"
 )
 
-GRID_TIF = (
-    ROOT
-    / "static/grid/SanGabriels_DEM_200m_UTM11.tif"
-)
+GRID_TIF = DEM_200M
 
+CURRENT_DIR = ROOT / "output/current_v2_beta"
 
-CURRENT_DIR = (
-    ROOT
-    / "output/current_v2_beta"
-)
+FORECAST_DIR = ROOT / "output/forecast_v2_beta"
 
-FORECAST_DIR = (
-    ROOT
-    / "output/forecast_v2_beta"
-)
+CURRENT_DIR.mkdir(parents=True, exist_ok=True)
+FORECAST_DIR.mkdir(parents=True, exist_ok=True)
 
-CURRENT_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
-
-FORECAST_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
-
-
+print(f"Running Hero Dirt model for: {REGION}")
 # ============================================================
 # LAYER THICKNESSES [mm]
 # ============================================================
@@ -250,6 +231,42 @@ NWS = np.load(
     NWS_FILE
 )
 
+# ============================================================
+# REGIONAL INPUT QUALITY CONTROL
+# ============================================================
+
+for name, D in [
+    ("Plasticity", P),
+    ("MRMS", MRMS),
+    ("NWS", NWS),
+]:
+    if not (
+        np.array_equal(S["x"], D["x"])
+        and np.array_equal(S["y"], D["y"])
+        and int(S["epsg"]) == int(D["epsg"])
+    ):
+        raise RuntimeError(f"{name}: regional grid mismatch")
+
+    print(f"{name}: grid alignment verified")
+
+valid = S["physics_valid"].astype(bool)
+
+for key in [
+    "tree_fraction",
+    "shrub_cover_fraction",
+    "herb_cover_fraction",
+    "northness",
+    "southness",
+    "eastness",
+]:
+    missing = valid & ~np.isfinite(S[key])
+
+    if np.any(missing):
+        raise RuntimeError(
+            f"{key}: {missing.sum()} missing physics-valid cells"
+        )
+
+print("Terrain and vegetation coverage verified")
 
 # ============================================================
 # BASIC GRID

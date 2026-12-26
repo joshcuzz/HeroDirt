@@ -51,38 +51,25 @@ import requests
 
 from pyproj import Transformer
 
-
 # ============================================================
-# PATHS
+# REGIONAL PATHS
 # ============================================================
 
-ROOT = Path.home() / "HeroDirt"
+from region_config import (
+    REGION,
+    ROOT,
+)
 
 STATIC_FILE = (
-    ROOT
-    / "static"
-    / "model"
-    / "HeroDirt_static_200m.npz"
+    ROOT / "static" / "model" / "HeroDirt_static_200m.npz"
 )
 
-OUT_DIR = (
-    ROOT
-    / "data"
-    / "nws"
-    / "processed"
-)
+OUT_DIR = ROOT / "data" / "nws" / "processed"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-OUT_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
+OUT_FILE = OUT_DIR / "HeroDirt_NWS_6hourly.npz"
 
-OUT_FILE = (
-    OUT_DIR
-    / "HeroDirt_NWS_6hourly.npz"
-)
-
-
+print(f"Processing region: {REGION}")
 # ============================================================
 # SETTINGS
 # ============================================================
