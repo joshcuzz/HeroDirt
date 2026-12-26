@@ -1,0 +1,353 @@
+name: Hero Dirt Southern California Forecast
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: herodirt-pages
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          path: HeroDirt/web
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: HeroDirt/web/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -r "$GITHUB_WORKSPACE/HeroDirt/web/requirements.txt"
+
+      - name: Prepare regional model directories
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ROOT="$HOME/HeroDirt"
+          REPO="$GITHUB_WORKSPACE/HeroDirt/web"
+
+          mkdir -p "$ROOT/src" "$ROOT/static"
+          mkdir -p "$ROOT/domains" "$ROOT/data/osm"
+          mkdir -p "$ROOT/web_preview/data"
+
+          cp "$REPO"/src/*.py "$ROOT/src/"
+          cp -R "$REPO/static/." "$ROOT/static/"
+          cp -R "$REPO/domains/." "$ROOT/domains/"
+
+          for REGION in SanGabriels SantaMonica SantaBarbara; do
+
+            if [ "$REGION" = "SanGabriels" ]; then
+              SRC="$REPO"
+              DEST="$ROOT"
+            else
+              SRC="$REPO/domains/$REGION"
+              DEST="$ROOT/domains/$REGION"
+            fi
+
+            mkdir -p "$DEST/data/osm"
+
+            for KIND in all_trails trail_areas; do
+              FILE="${REGION}_${KIND}_overpass.json"
+
+              gzip -dc "$SRC/data/osm/$FILE.gz" \
+                > "$DEST/data/osm/$FILE"
+            done
+
+          done
+
+      - name: Configure NASA Earthdata
+        env:
+          EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
+          EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          user = os.environ["EARTHDATA_USERNAME"]
+          password = os.environ["EARTHDATA_PASSWORD"]
+
+          assert user and password, "Missing Earthdata credentials"
+
+          path = Path.home() / ".netrc"
+          path.write_text(
+              f"machine urs.earthdata.nasa.gov\n"
+              f"  login {user}\n"
+              f"  password {password}\n"
+          )
+          path.chmod(0o600)
+          PY
+
+      - name: Checkout MRMS history
+        uses: actions/checkout@v4
+        with:
+          ref: mrms-history
+          path: mrms-history
+
+      - name: Checkout soil restart states
+        uses: actions/checkout@v4
+        with:
+          ref: soil-state
+          path: soil-state
+
+      - name: Restore regional states
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for REGION in SanGabriels SantaMonica SantaBarbara; do
+
+            PREFIX=""
+
+            if [ "$REGION" != "SanGabriels" ]; then
+              PREFIX="domains/$REGION/"
+            fi
+
+            ROOT="$HOME/HeroDirt/$PREFIX"
+
+            mkdir -p "$ROOT/data/mrms/processed"
+            mkdir -p "$ROOT/restart"
+
+            cp "$GITHUB_WORKSPACE/mrms-history/${PREFIX}mrms/HeroDirt_MRMS_hourly.npz" \
+               "$ROOT/data/mrms/processed/"
+
+            cp "$GITHUB_WORKSPACE/soil-state/${PREFIX}restart/HeroDirt_analysis_restart.npz" \
+               "$ROOT/restart/"
+
+          done
+
+      - name: Establish synchronized MRMS cutoff
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          HERO_REGION=SanGabriels \
+            python "$HOME/HeroDirt/src/get_mrms.py"
+
+          CUTOFF=$(python - <<'PY'
+          from pathlib import Path
+          import numpy as np
+
+          p = Path.home() / \
+              "HeroDirt/data/mrms/processed/HeroDirt_MRMS_hourly.npz"
+
+          with np.load(p) as m:
+              print(m["time"][-1].astype("datetime64[s]"))
+          PY
+          )
+
+          echo "HERO_MRMS_CUTOFF=$CUTOFF" >> "$GITHUB_ENV"
+          echo "Common analysis cutoff: $CUTOFF"
+
+      - name: Prepare remaining regional MRMS fields
+        run: |
+          set -euo pipefail
+
+          for REGION in SantaMonica SantaBarbara; do
+
+            HERO_REGION="$REGION" \
+              python "$HOME/HeroDirt/src/get_mrms.py"
+
+          done
+
+      - name: Run regional soil models
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for REGION in SanGabriels SantaMonica SantaBarbara; do
+
+            export HERO_REGION="$REGION"
+
+            echo "======================================"
+            echo " RUNNING $REGION"
+            echo "======================================"
+
+            python "$HOME/HeroDirt/src/get_smap.py"
+            python "$HOME/HeroDirt/src/get_nws.py"
+            python "$HOME/HeroDirt/src/check_forcing.py"
+            python "$HOME/HeroDirt/src/run_soil_model_v2.py"
+
+          done
+
+      - name: Build unified Southern California maps
+        run: |
+          python -u "$HOME/HeroDirt/src/build_socal_trail_map.py"
+          python -u "$HOME/HeroDirt/src/build_socal_explorer_map.py"
+
+      - name: Validate and save regional states
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import shutil
+          import numpy as np
+
+          root = Path.home() / "HeroDirt"
+          workspace = Path(os.environ["GITHUB_WORKSPACE"])
+          cutoff = np.datetime64(os.environ["HERO_MRMS_CUTOFF"], "s")
+
+          pending = []
+
+          for region in ["SanGabriels", "SantaMonica", "SantaBarbara"]:
+
+              prefix = Path(".") if region == "SanGabriels" \
+                  else Path("domains") / region
+
+              local = root / prefix
+
+              m = local / "data/mrms/processed/HeroDirt_MRMS_hourly.npz"
+              s = local / "restart/HeroDirt_analysis_restart.npz"
+
+              old_m = workspace / "mrms-history" / prefix / \
+                  "mrms/HeroDirt_MRMS_hourly.npz"
+
+              old_s = workspace / "soil-state" / prefix / \
+                  "restart/HeroDirt_analysis_restart.npz"
+
+              with np.load(m) as new:
+                  t = new["time"].astype("datetime64[s]")
+                  p = new["precip_mm"]
+
+                  assert t[-1] == cutoff
+                  assert np.all(np.diff(t) > np.timedelta64(0, "s"))
+                  assert p.shape == (
+                      len(t), len(new["y"]), len(new["x"])
+                  )
+                  assert np.all(np.isfinite(p))
+                  assert np.all(p >= 0)
+
+              with np.load(s) as new, np.load(old_s) as old:
+
+                  now = new["time"].astype("datetime64[s]").item()
+                  before = old["time"].astype("datetime64[s]").item()
+
+                  assert now >= before
+                  assert new["time"].astype("datetime64[s]") == cutoff
+                  assert np.array_equal(new["x"], old["x"])
+                  assert np.array_equal(new["y"], old["y"])
+
+                  masks = []
+
+                  for key in [
+                      "tread_theta",
+                      "shallow_theta",
+                      "physical_deep_theta"
+                  ]:
+                      a = new[key]
+                      valid = np.isfinite(a)
+
+                      assert a.shape == (len(new["y"]), len(new["x"]))
+                      assert valid.any()
+                      assert np.all(np.isnan(a[~valid]))
+                      assert np.all((a[valid] >= 0) & (a[valid] <= 1))
+
+                      masks.append(valid)
+
+                  assert all(
+                      np.array_equal(masks[0], other)
+                      for other in masks[1:]
+                  )
+
+              pending.extend([(m, old_m), (s, old_s)])
+              print(f"{region}: validated at {cutoff}")
+
+          for source, dest in pending:
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(source, dest)
+
+          PY
+
+          for BRANCH in mrms-history soil-state; do
+
+            REPO="$GITHUB_WORKSPACE/$BRANCH"
+
+            git -C "$REPO" config user.name "github-actions[bot]"
+            git -C "$REPO" config user.email \
+              "41898282+github-actions[bot]@users.noreply.github.com"
+
+            git -C "$REPO" add -u
+
+            if ! git -C "$REPO" diff --cached --quiet; then
+              git -C "$REPO" commit -m "Advance SoCal state to $HERO_MRMS_CUTOFF"
+              git -C "$REPO" push origin HEAD:"$BRANCH"
+            fi
+
+          done
+
+      - name: Archive regional forecast outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: herodirt-socal-forecast-${{ github.run_id }}
+          path: |
+            ~/HeroDirt/output/current_v2_beta/*.npz
+            ~/HeroDirt/output/forecast_v2_beta/*.npz
+            ~/HeroDirt/domains/*/output/current_v2_beta/*.npz
+            ~/HeroDirt/domains/*/output/forecast_v2_beta/*.npz
+          retention-days: 30
+          compression-level: 1
+          if-no-files-found: error
+
+      - name: Assemble and validate website
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ROOT="$HOME/HeroDirt/web_preview"
+          SITE="$RUNNER_TEMP/herodirt-site"
+
+          mkdir -p "$SITE/data"
+
+          test -s "$ROOT/HeroDirt_trails.html"
+          test -s "$ROOT/HeroDirt_explorer.html"
+
+          cp "$ROOT/HeroDirt_trails.html" "$SITE/index.html"
+          cp "$ROOT/HeroDirt_trails.html" "$SITE/"
+          cp "$ROOT/HeroDirt_explorer.html" "$SITE/"
+          cp "$ROOT/HeroDirt_explorer.html" "$SITE/explorer.html"
+
+          for LAYER in now plus24 plus48 plus72 plus96 plus120; do
+            test -s "$ROOT/data/trails_$LAYER.geojson"
+            cp "$ROOT/data/trails_$LAYER.geojson" "$SITE/data/"
+          done
+
+          touch "$SITE/.nojekyll"
+
+          du -sh "$SITE"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/herodirt-site
+
+  deploy:
+    needs: forecast
+    runs-on: ubuntu-latest
+
+    permissions:
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy Pages
+        uses: actions/deploy-pages@v4
+        id: deployment
