@@ -1271,6 +1271,18 @@ for hour in FORECAST_HOURS:
             )
 
             chunk_count += 1
+    if hour == 0:
+        try:
+            from snow_display import add_snow_to_features
+
+            geojson_features = add_snow_to_features(
+                geojson_features
+            )
+            chunk_count = len(geojson_features)
+
+        except Exception as exc:
+            print("WARNING: Snow display unavailable:", exc)
+
     hour_tag = (
         "now"
         if hour == 0
@@ -1565,7 +1577,10 @@ Hero<br>
 Wet<br>
 
 <span style="color:#08519c;">●</span>
-Too Wet
+Too Wet<br>
+
+<span style="color:#9254c7;">●</span>
+Snow Covered (Now, &gt;1 inch)
 
 <br><br>
 
@@ -1683,6 +1698,31 @@ soil profile, drain from the deeper layer, and exchange between
 the shallow soil and trail surface through time.
 </p>
 
+
+
+<h3>Current snow conditions</h3>
+
+<p>
+Current snow depth and fractional snow cover are obtained from
+the <b>NOAA National Water Model (NWM)</b> land-surface analysis
+at approximately 1 km spatial resolution.
+</p>
+
+<p>
+Trail segments with modeled snow depths exceeding 1 inch
+are shown in <b style="color:#9254c7;">purple</b>.
+Clicking a trail displays its estimated snow depth,
+snow-covered fraction, and snow analysis time.
+</p>
+
+<p>
+Snow conditions are shown only in the <b>Now</b> layer and
+are independent of the soil-moisture forecast. Snow accumulation,
+snowmelt coupling, and freeze-thaw processes are not yet represented
+in the Hero Dirt model.
+Individual trail conditions may differ from the regional snow analysis.
+Snow data older than 48 hours are not displayed.
+</p>
 
 <h3>Landscape information</h3>
 <div style="
@@ -2364,7 +2404,7 @@ geojson_loader_js = r"""
                                             +
                                             "<br>"
                                             +
-                                            "<b>Valid:</b> "
+                                            "<b>Dirt valid:</b> "
                                             +
                                             meta.valid_time
                                             +
@@ -2372,11 +2412,57 @@ geojson_loader_js = r"""
                                             +
                                             "<b>This segment:</b> "
                                             +
-                                            meta.local_condition
-                                            +
-                                            "<br>"
-                                            +
-                                            "<b>Trail median F:</b> "
+                                            
+meta.local_condition
++
+"<br>"
++
+(
+    meta.forecast_label === "Now"
+    ?
+    (
+        "<b>Snow depth (NWM):</b> "
+        +
+        (
+            meta.snow_depth_in != null
+            ? Number(meta.snow_depth_in).toFixed(1) + " in"
+            : "Unavailable"
+        )
+        +
+        "<br>"
+        +
+        "<b>Snow-covered fraction:</b> "
+        +
+        (
+            meta.snow_cover_pct != null
+            ? Number(meta.snow_cover_pct).toFixed(0) + "%"
+            : "Unavailable"
+        )
+        +
+        "<br>"
+        +
+        (
+            meta.local_condition === "Snow Covered"
+            ?
+            "<b>Underlying dirt:</b> "
+            + meta.underlying_condition + "<br>"
+            : ""
+        )
+        +
+        (
+            meta.snow_analysis_time
+            ?
+            "<small>Snow analysis: "
+            + meta.snow_analysis_time
+            + " (1 km grid)</small><br><br>"
+            : ""
+        )
+    )
+    : ""
+)
++
+"<b>Trail median F:</b> "
+
                                             +
                                             Number(
                                                 meta.median_F
@@ -3513,7 +3599,7 @@ document.addEventListener(
                                 "<br>"
                                 +
 
-                                "<b>Valid:</b> "
+                                "<b>Dirt valid:</b> "
                                 +
                                 meta.valid_time
                                 +
@@ -3523,13 +3609,57 @@ document.addEventListener(
 
                                 "<b>This segment:</b> "
                                 +
-                                meta.local_condition
-                                +
+                                
+meta.local_condition
++
+"<br>"
++
+(
+    meta.forecast_label === "Now"
+    ?
+    (
+        "<b>Snow depth (NWM):</b> "
+        +
+        (
+            meta.snow_depth_in != null
+            ? Number(meta.snow_depth_in).toFixed(1) + " in"
+            : "Unavailable"
+        )
+        +
+        "<br>"
+        +
+        "<b>Snow-covered fraction:</b> "
+        +
+        (
+            meta.snow_cover_pct != null
+            ? Number(meta.snow_cover_pct).toFixed(0) + "%"
+            : "Unavailable"
+        )
+        +
+        "<br>"
+        +
+        (
+            meta.local_condition === "Snow Covered"
+            ?
+            "<b>Underlying dirt:</b> "
+            + meta.underlying_condition + "<br>"
+            : ""
+        )
+        +
+        (
+            meta.snow_analysis_time
+            ?
+            "<small>Snow analysis: "
+            + meta.snow_analysis_time
+            + " (1 km grid)</small><br><br>"
+            : ""
+        )
+    )
+    : ""
+)
++
+"<b>Trail median F:</b> "
 
-                                "<br>"
-                                +
-
-                                "<b>Trail median F:</b> "
                                 +
                                 Number(
                                     meta.median_F

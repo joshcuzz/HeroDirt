@@ -186,6 +186,48 @@ jobs:
 
           done
 
+      - name: Restore latest snow analysis
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ~/HeroDirt/data/snow/processed/SoCal_snow_current.npz
+          key: herodirt-snow-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            herodirt-snow-v1-
+
+      - name: Update current snow analysis
+        id: snow_update
+        shell: bash
+        run: |
+          SNOW="$HOME/HeroDirt/data/snow/processed/SoCal_snow_current.npz"
+
+          BEFORE=""
+          if [ -f "$SNOW" ]; then
+            BEFORE=$(sha256sum "$SNOW" | cut -d' ' -f1)
+          fi
+
+          if python "$HOME/HeroDirt/src/update_snow.py"; then
+
+            if [ -f "$SNOW" ]; then
+              AFTER=$(sha256sum "$SNOW" | cut -d' ' -f1)
+
+              if [ "$BEFORE" != "$AFTER" ]; then
+                echo "updated=true" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+
+          else
+            echo "::warning::Snow update unavailable; continuing with dirt forecast"
+          fi
+
+      - name: Save latest snow analysis
+        if: steps.snow_update.outputs.updated == 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/HeroDirt/data/snow/processed/SoCal_snow_current.npz
+          key: herodirt-snow-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Build unified Southern California maps
         run: |
           python -u "$HOME/HeroDirt/src/build_socal_trail_map.py"
