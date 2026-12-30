@@ -218,9 +218,32 @@ print(
 )
 
 
+# Explicit HTTPS access for SMAP granules.
+https_links = []
+
+for granule in results:
+
+    links = [
+        url
+        for url in granule.data_links(access="external")
+        if url.startswith("https://")
+        and url.split("?", 1)[0].lower().endswith(".h5")
+    ]
+
+    if not links:
+        raise RuntimeError(
+            "No HTTPS HDF5 download link found for SMAP granule."
+        )
+
+    https_links.append(links[0])
+
+print(f"Downloading {len(https_links)} SMAP granules via HTTPS.")
+
 downloaded = earthaccess.download(
-    results,
+    https_links,
     RAW_DIR,
+    provider="NSIDC_CPRD",
+    threads=4,
 )
 
 
